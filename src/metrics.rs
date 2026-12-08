@@ -16,6 +16,41 @@ pub struct Reason {
     pub reason: &'static str,
 }
 
+// One list generates the variants, `ALL` and the labels, so none can be left out of `ALL`.
+macro_rules! session_errors {
+    ($($variant:ident => $label:literal,)*) => {
+        /// Why lokaj ended a client session after login: the `reason` of `session_errors_total`.
+        #[derive(Clone, Copy, Debug)]
+        pub enum SessionError {
+            $($variant,)*
+        }
+
+        impl SessionError {
+            const ALL: &[Self] = &[$(Self::$variant,)*];
+
+            fn label(self) -> Reason {
+                let reason = match self {
+                    $(Self::$variant => $label,)*
+                };
+                Reason { reason }
+            }
+        }
+    };
+}
+
+session_errors! {
+    WaitTimeout => "wait_timeout",
+    TooManyWaiters => "too_many_waiters",
+    ConnectFailed => "connect_failed",
+    Unsupported => "unsupported",
+    Protocol => "protocol",
+    IdleInTransaction => "idle_in_transaction",
+    ClientStalled => "client_stalled",
+    ServerLost => "server_lost",
+    ServerFatal => "server_fatal",
+    ServerProtocol => "server_protocol",
+}
+
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 pub struct Outcome {
     pub result: &'static str,
@@ -64,6 +99,11 @@ impl Default for Metrics {
 
 impl Metrics {
     pub fn new() -> Self {
+        let session_errors = Family::default();
+        // Alerts use increase(), which needs a sample before the first error after a restart.
+        for &reason in SessionError::ALL {
+            let _ = session_errors.get_or_create(&reason.label());
+        }
         Self {
             clients: Gauge::default(),
             client_rejects: Family::default(),
@@ -74,7 +114,7 @@ impl Metrics {
             credential_cache: Family::default(),
             dns_changes: Counter::default(),
             cancels: Family::default(),
-            session_errors: Family::default(),
+            session_errors,
             pool_wait: Family::new_with_constructor(wait_histogram),
             pool_transactions: Family::default(),
         }
@@ -102,8 +142,8 @@ impl Metrics {
         self.cancels.get_or_create(&Outcome { result }).inc();
     }
 
-    pub fn session_error(&self, reason: &'static str) {
-        self.session_errors.get_or_create(&Reason { reason }).inc();
+    pub fn session_error(&self, reason: SessionError) {
+        self.session_errors.get_or_create(&reason.label()).inc();
     }
 
     pub fn credential_cache(&self, result: &'static str) {
@@ -324,5 +364,34 @@ mod tests {
         for sample in ["servers 50", "servers_max 300", "clients_waiting_permit 2"] {
             assert!(text.lines().any(|line| line == sample), "{sample} missing");
         }
+    }
+
+    #[test]
+    fn session_errors_list_every_reason_at_zero_before_any_error() {
+        let mut registry = Registry::with_prefix("lokaj");
+        Metrics::new().register(&mut registry);
+        let mut text = String::new();
+        prometheus_client::encoding::text::encode(&mut text, &registry).unwrap();
+        let reasons = [
+            "wait_timeout",
+            "too_many_waiters",
+            "connect_failed",
+            "unsupported",
+            "protocol",
+            "idle_in_transaction",
+            "client_stalled",
+            "server_lost",
+            "server_fatal",
+            "server_protocol",
+        ];
+        for reason in reasons {
+            let sample = format!("lokaj_session_errors_total{{reason=\"{reason}\"}} 0");
+            assert!(text.lines().any(|line| line == sample), "{sample} missing");
+        }
+        let series = text
+            .lines()
+            .filter(|line| line.starts_with("lokaj_session_errors_total{"))
+            .count();
+        assert_eq!(series, reasons.len());
     }
 }

@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 use crate::app::App;
 use crate::auth::{AuthError, CredKey, Login, Verification};
 use crate::cancel::CancelHandle;
-use crate::metrics::{PoolLabels, WaitSource};
+use crate::metrics::{PoolLabels, SessionError, WaitSource};
 use crate::pool::{AcquireError, Lease, PoolHandle, PoolKey, TooManyVariants};
 use crate::protocol::{self, FrontendMessage, Severity, StartupPacket, TxStatus};
 use crate::relay::{BackendStream, Flow, FrontendAction, Rejected, Relay, ServerViolation};
@@ -85,11 +85,11 @@ fn connect_failure(error: &ConnectError) -> Fatal {
     }
 }
 
-fn acquire_reason(error: &AcquireError<ConnectError>) -> &'static str {
+fn acquire_reason(error: &AcquireError<ConnectError>) -> SessionError {
     match error {
-        AcquireError::TimedOut => "wait_timeout",
-        AcquireError::TooManyWaiters => "too_many_waiters",
-        AcquireError::Open(_) => "connect_failed",
+        AcquireError::TimedOut => SessionError::WaitTimeout,
+        AcquireError::TooManyWaiters => SessionError::TooManyWaiters,
+        AcquireError::Open(_) => SessionError::ConnectFailed,
     }
 }
 
@@ -582,7 +582,7 @@ impl Session {
     }
 
     /// Ends the session with `error`, counted under `reason`.
-    fn fail(&mut self, reason: &'static str, error: &Fatal) -> End {
+    fn fail(&mut self, reason: SessionError, error: &Fatal) -> End {
         self.app.metrics.session_error(reason);
         self.queue_fatal(error);
         End::Fatal
@@ -593,9 +593,9 @@ impl Session {
     fn refuse(&mut self, rejected: Rejected) -> End {
         tracing::info!(user = %self.labels.user, database = %self.labels.database, code = rejected.code, message = %rejected.message, "client message refused");
         let reason = if rejected.code == "0A000" {
-            "unsupported"
+            SessionError::Unsupported
         } else {
-            "protocol"
+            SessionError::Protocol
         };
         self.fail(reason, &fatal(rejected.code, rejected.message))
     }
@@ -737,14 +737,20 @@ impl Session {
             while let Some((msg_tag, len)) = match protocol::frame_at(&self.cli_in, max_message) {
                 Ok(frame) => frame,
                 Err(error) => {
-                    return self.fail("protocol", &fatal("08P01", format!("lokaj: {error}")));
+                    return self.fail(
+                        SessionError::Protocol,
+                        &fatal("08P01", format!("lokaj: {error}")),
+                    );
                 }
             } {
                 let frame = self.cli_in.split_to(len);
                 let msg = match protocol::parse_frontend(msg_tag, &frame[5..]) {
                     Ok(msg) => msg,
                     Err(error) => {
-                        return self.fail("protocol", &fatal("08P01", format!("lokaj: {error}")));
+                        return self.fail(
+                            SessionError::Protocol,
+                            &fatal("08P01", format!("lokaj: {error}")),
+                        );
                     }
                 };
                 let a = match assigned {
@@ -833,7 +839,7 @@ impl Session {
                         drop(lost);
                     }
                     return self.fail(
-                        "server_lost",
+                        SessionError::ServerLost,
                         &fatal("08006", "lokaj: server connection lost"),
                     );
                 }
@@ -865,7 +871,7 @@ impl Session {
                                 self.app.metrics.recycle("server_fatal");
                                 drop(gone);
                             }
-                            self.app.metrics.session_error("server_fatal");
+                            self.app.metrics.session_error(SessionError::ServerFatal);
                             return End::Fatal;
                         }
                         Err(ServerViolation::Copy) => {
@@ -877,7 +883,7 @@ impl Session {
                         Err(error @ ServerViolation::Protocol(_)) => {
                             tracing::warn!(user = %self.labels.user, database = %self.labels.database, %error, "closing server connection");
                             return self.fail(
-                                "server_protocol",
+                                SessionError::ServerProtocol,
                                 &fatal("08P01", "lokaj: server protocol violation"),
                             );
                         }
@@ -903,7 +909,7 @@ impl Session {
                         self.abort(idle, "idle_in_transaction");
                     }
                     return self.fail(
-                        "idle_in_transaction",
+                        SessionError::IdleInTransaction,
                         &fatal(
                             "25P03",
                             "lokaj: terminating connection due to idle-in-transaction timeout",
@@ -915,7 +921,7 @@ impl Session {
                         self.abort(stalled, "client_stalled");
                     }
                     return self.fail(
-                        "client_stalled",
+                        SessionError::ClientStalled,
                         &fatal(
                             "08006",
                             "lokaj: terminating connection because the client stopped reading",
