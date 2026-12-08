@@ -300,8 +300,10 @@ database and error).
 Per-pool gauges are left out for pools that are empty. `session_errors_total` reasons:
 `wait_timeout`, `too_many_waiters` and `connect_failed` (no server connection),
 `unsupported` and `protocol` (a refused client message, also logged with user and database),
-`idle_in_transaction`, `client_stalled`, `server_lost`, `server_fatal` and `server_protocol`;
-each is exported from startup at 0, so `increase()` sees the first error after the first scrape.
+`idle_in_transaction`, `client_stalled`, `server_lost`, `server_fatal` and `server_protocol`.
+
+`session_errors_total`, `server_connect_errors_total` and `client_rejects_total` export every
+reason from startup at 0, so `increase()` sees the first error after the first scrape.
 
 ## Errors sent to clients
 

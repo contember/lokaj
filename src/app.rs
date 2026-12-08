@@ -17,7 +17,7 @@ use crate::auth::AuthCache;
 use crate::cancel::CancelRegistry;
 use crate::config::Config;
 use crate::dns::Resolver;
-use crate::metrics::{Metrics, PoolCollector};
+use crate::metrics::{ClientReject, Metrics, PoolCollector};
 use crate::pool::{Limits, Pools};
 use crate::server::{self, ServerSettings, ServerTls};
 use crate::upstream::Upstream;
@@ -162,7 +162,7 @@ impl App {
 
     fn accept(self: &Arc<Self>, tcp: TcpStream, peer: SocketAddr) {
         if self.clients.load(Ordering::SeqCst) >= self.config.client.max_clients {
-            self.metrics.client_reject("too_many_clients");
+            self.metrics.client_reject(ClientReject::TooManyClients);
             tracing::warn!(%peer, "client limit reached, refusing connection");
             return;
         }

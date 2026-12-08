@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use crate::auth::{AuthCache, CredKey};
 use crate::dns::Resolver;
-use crate::metrics::Metrics;
+use crate::metrics::{ConnectFailure, Metrics};
 use crate::pool::{Connector, PoolKey};
 use crate::scram::Secret;
 use crate::server::{ConnectError, Connected, ServerConn, ServerSettings};
@@ -100,7 +100,7 @@ impl Connector for Upstream {
             database: key.database.clone(),
         };
         let Some(credential) = self.auth.get(&cred_key) else {
-            self.metrics.connect_error("no_credential");
+            self.metrics.connect_error(ConnectFailure::NoCredential);
             return Err(ConnectError::NoCredential);
         };
         let secret = Secret::Keys(&credential.keys);
