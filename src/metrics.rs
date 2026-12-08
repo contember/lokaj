@@ -16,50 +16,39 @@ pub struct Reason {
     pub reason: &'static str,
 }
 
-/// Why lokaj ended a client session after login: the `reason` of `session_errors_total`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SessionError {
-    WaitTimeout,
-    TooManyWaiters,
-    ConnectFailed,
-    Unsupported,
-    Protocol,
-    IdleInTransaction,
-    ClientStalled,
-    ServerLost,
-    ServerFatal,
-    ServerProtocol,
+// One list generates the variants, `ALL` and the labels, so none can be left out of `ALL`.
+macro_rules! session_errors {
+    ($($variant:ident => $label:literal,)*) => {
+        /// Why lokaj ended a client session after login: the `reason` of `session_errors_total`.
+        #[derive(Clone, Copy, Debug)]
+        pub enum SessionError {
+            $($variant,)*
+        }
+
+        impl SessionError {
+            const ALL: &[Self] = &[$(Self::$variant,)*];
+
+            fn label(self) -> Reason {
+                let reason = match self {
+                    $(Self::$variant => $label,)*
+                };
+                Reason { reason }
+            }
+        }
+    };
 }
 
-impl SessionError {
-    const ALL: [Self; 10] = [
-        Self::WaitTimeout,
-        Self::TooManyWaiters,
-        Self::ConnectFailed,
-        Self::Unsupported,
-        Self::Protocol,
-        Self::IdleInTransaction,
-        Self::ClientStalled,
-        Self::ServerLost,
-        Self::ServerFatal,
-        Self::ServerProtocol,
-    ];
-
-    fn label(self) -> Reason {
-        let reason = match self {
-            Self::WaitTimeout => "wait_timeout",
-            Self::TooManyWaiters => "too_many_waiters",
-            Self::ConnectFailed => "connect_failed",
-            Self::Unsupported => "unsupported",
-            Self::Protocol => "protocol",
-            Self::IdleInTransaction => "idle_in_transaction",
-            Self::ClientStalled => "client_stalled",
-            Self::ServerLost => "server_lost",
-            Self::ServerFatal => "server_fatal",
-            Self::ServerProtocol => "server_protocol",
-        };
-        Reason { reason }
-    }
+session_errors! {
+    WaitTimeout => "wait_timeout",
+    TooManyWaiters => "too_many_waiters",
+    ConnectFailed => "connect_failed",
+    Unsupported => "unsupported",
+    Protocol => "protocol",
+    IdleInTransaction => "idle_in_transaction",
+    ClientStalled => "client_stalled",
+    ServerLost => "server_lost",
+    ServerFatal => "server_fatal",
+    ServerProtocol => "server_protocol",
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
@@ -112,7 +101,7 @@ impl Metrics {
     pub fn new() -> Self {
         let session_errors = Family::default();
         // Alerts use increase(), which needs a sample before the first error after a restart.
-        for reason in SessionError::ALL {
+        for &reason in SessionError::ALL {
             let _ = session_errors.get_or_create(&reason.label());
         }
         Self {
