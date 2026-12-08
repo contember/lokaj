@@ -121,15 +121,15 @@ fn wait_histogram() -> Histogram {
 
 pub struct Metrics {
     pub clients: Gauge,
-    pub client_rejects: Family<Reason, Counter>,
+    client_rejects: Family<Reason, Counter>,
     pub server_connects: Counter,
-    pub server_connect_errors: Family<Reason, Counter>,
+    server_connect_errors: Family<Reason, Counter>,
     pub server_recycles: Family<Reason, Counter>,
     pub auth_failures: Family<Reason, Counter>,
     pub credential_cache: Family<Outcome, Counter>,
     pub dns_changes: Counter,
     pub cancels: Family<Outcome, Counter>,
-    pub session_errors: Family<Reason, Counter>,
+    session_errors: Family<Reason, Counter>,
     /// Across pools: per tenant it would be a dozen series for each of ~a thousand pools.
     pub pool_wait: Family<WaitSource, Histogram, fn() -> Histogram>,
     pub pool_transactions: Family<PoolLabels, Counter>,

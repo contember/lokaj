@@ -291,8 +291,11 @@ All metrics are prefixed `lokaj_`.
 | `pool_clients`, `pool_clients_active`, `pool_clients_waiting` | `user`, `database` | clients logged in, assigned, waiting      |
 | `pool_servers_active`, `pool_servers_idle`              | `user`, `database` | server connections                              |
 
-`client_rejects_total` reasons include `tls_handshake` (also logged: often an expired or
-untrusted certificate), `protocol` and `disconnected`. `auth_failures_total` reasons are
+`client_rejects_total` reasons: `tls_handshake` (also logged: often an expired or untrusted
+certificate), `tls_required`, `protocol`, `disconnected`, `login_timeout`, `draining`,
+`startup_parameters`, `option_variants` and `too_many_clients`.
+`server_connect_errors_total` reasons: `dns`, `io`, `timeout`, `tls`, `auth`, `no_credential`,
+`server_error`, `refused`, `unsupported_auth` and `protocol`. `auth_failures_total` reasons are
 `rejected`, `rate_limited`, `verification_busy` (no verification slot within
 `pool.wait_timeout`) and `unavailable` (the server could not be asked; logged with user,
 database and error).

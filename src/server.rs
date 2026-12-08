@@ -89,7 +89,8 @@ impl ConnectError {
             ConnectError::Server(_) if self.is_auth_failure() => ConnectFailure::Auth,
             ConnectError::Server(_) => ConnectFailure::ServerError,
             ConnectError::Refused(_) => ConnectFailure::Refused,
-            ConnectError::Scram(_) | ConnectError::NoCredential => ConnectFailure::Auth,
+            ConnectError::Scram(_) => ConnectFailure::Auth,
+            ConnectError::NoCredential => ConnectFailure::NoCredential,
             ConnectError::UnsupportedAuth(_) => ConnectFailure::UnsupportedAuth,
             ConnectError::Protocol(_) => ConnectFailure::Protocol,
         }
