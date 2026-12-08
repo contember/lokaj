@@ -291,8 +291,11 @@ All metrics are prefixed `lokaj_`.
 | `pool_clients`, `pool_clients_active`, `pool_clients_waiting` | `user`, `database` | clients logged in, assigned, waiting      |
 | `pool_servers_active`, `pool_servers_idle`              | `user`, `database` | server connections                              |
 
-`client_rejects_total` reasons include `tls_handshake` (also logged: often an expired or
-untrusted certificate), `protocol` and `disconnected`. `auth_failures_total` reasons are
+`client_rejects_total` reasons: `tls_handshake` (also logged: often an expired or untrusted
+certificate), `tls_required`, `protocol`, `disconnected`, `login_timeout`, `draining`,
+`startup_parameters`, `option_variants` and `too_many_clients`.
+`server_connect_errors_total` reasons: `dns`, `io`, `timeout`, `tls`, `auth`, `no_credential`,
+`server_error`, `refused`, `unsupported_auth` and `protocol`. `auth_failures_total` reasons are
 `rejected`, `rate_limited`, `verification_busy` (no verification slot within
 `pool.wait_timeout`) and `unavailable` (the server could not be asked; logged with user,
 database and error).
@@ -300,8 +303,10 @@ database and error).
 Per-pool gauges are left out for pools that are empty. `session_errors_total` reasons:
 `wait_timeout`, `too_many_waiters` and `connect_failed` (no server connection),
 `unsupported` and `protocol` (a refused client message, also logged with user and database),
-`idle_in_transaction`, `client_stalled`, `server_lost`, `server_fatal` and `server_protocol`;
-each is exported from startup at 0, so `increase()` sees the first error after the first scrape.
+`idle_in_transaction`, `client_stalled`, `server_lost`, `server_fatal` and `server_protocol`.
+
+`session_errors_total`, `server_connect_errors_total` and `client_rejects_total` export every
+reason from startup at 0, so `increase()` sees the first error after the first scrape.
 
 ## Errors sent to clients
 

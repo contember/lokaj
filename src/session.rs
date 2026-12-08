@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 use crate::app::App;
 use crate::auth::{AuthError, CredKey, Login, Verification};
 use crate::cancel::CancelHandle;
-use crate::metrics::{PoolLabels, SessionError, WaitSource};
+use crate::metrics::{ClientReject, PoolLabels, SessionError, WaitSource};
 use crate::pool::{AcquireError, Lease, PoolHandle, PoolKey, TooManyVariants};
 use crate::protocol::{self, FrontendMessage, Severity, StartupPacket, TxStatus};
 use crate::relay::{BackendStream, Flow, FrontendAction, Rejected, Relay, ServerViolation};
@@ -211,22 +211,22 @@ pub async fn handle(app: Arc<App>, tcp: TcpStream, peer: SocketAddr) {
     let login = login(&app, tcp, peer.ip());
     let session = match timeout(app.config.client.login_timeout, login).await {
         Err(_) => {
-            app.metrics.client_reject("login_timeout");
+            app.metrics.client_reject(ClientReject::LoginTimeout);
             return;
         }
         Ok(Err(error)) => {
             match error {
                 // Often an expired or untrusted lokaj certificate, which every client then hits.
                 LoginError::Tls(_) => {
-                    app.metrics.client_reject("tls_handshake");
+                    app.metrics.client_reject(ClientReject::TlsHandshake);
                     tracing::info!(%peer, %error, "client TLS handshake failed");
                 }
                 LoginError::Protocol(_) => {
-                    app.metrics.client_reject("protocol");
+                    app.metrics.client_reject(ClientReject::Protocol);
                     tracing::debug!(%peer, %error, "client login failed");
                 }
                 LoginError::Io(_) => {
-                    app.metrics.client_reject("disconnected");
+                    app.metrics.client_reject(ClientReject::Disconnected);
                     tracing::debug!(%peer, %error, "client login failed");
                 }
             }
@@ -256,7 +256,7 @@ async fn login(
             }
             StartupPacket::Startup { .. } => {
                 // The password would follow in cleartext.
-                app.metrics.client_reject("tls_required");
+                app.metrics.client_reject(ClientReject::TlsRequired);
                 send_fatal(&mut tcp, &fatal("28000", "lokaj: TLS is required")).await;
                 return Ok(None);
             }
@@ -279,7 +279,7 @@ async fn login(
         }
     };
     if app.draining() {
-        app.metrics.client_reject("draining");
+        app.metrics.client_reject(ClientReject::Draining);
         send_fatal(
             &mut client,
             &fatal("57P03", "lokaj: the pooler is shutting down"),
@@ -290,7 +290,7 @@ async fn login(
     let startup = match StartupParams::parse(params) {
         Ok(startup) => startup,
         Err(error) => {
-            app.metrics.client_reject("startup_parameters");
+            app.metrics.client_reject(ClientReject::StartupParameters);
             send_fatal(&mut client, &error).await;
             return Ok(None);
         }
@@ -403,7 +403,7 @@ async fn login(
     let pool = match app.pools.register(pool_key) {
         Ok(pool) => pool,
         Err(TooManyVariants) => {
-            app.metrics.client_reject("option_variants");
+            app.metrics.client_reject(ClientReject::OptionVariants);
             send_fatal(
                 &mut client,
                 &fatal(

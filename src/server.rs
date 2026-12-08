@@ -20,6 +20,7 @@ use zeroize::Zeroizing;
 
 use crate::cancel::ServerCancelKey;
 use crate::dns::Resolver;
+use crate::metrics::ConnectFailure;
 use crate::protocol::{self, Authentication, ErrorFields, TxStatus, tag};
 use crate::scram::{self, ScramClient, ScramError, ScramKeys, Secret};
 use crate::sql_guard;
@@ -79,18 +80,19 @@ impl ConnectError {
         }
     }
 
-    pub fn reason(&self) -> &'static str {
+    pub fn reason(&self) -> ConnectFailure {
         match self {
-            ConnectError::Dns(_) => "dns",
-            ConnectError::Io(_) => "io",
-            ConnectError::Timeout => "timeout",
-            ConnectError::TlsRefused | ConnectError::Tls(_) => "tls",
-            ConnectError::Server(_) if self.is_auth_failure() => "auth",
-            ConnectError::Server(_) => "server_error",
-            ConnectError::Refused(_) => "refused",
-            ConnectError::Scram(_) | ConnectError::NoCredential => "auth",
-            ConnectError::UnsupportedAuth(_) => "unsupported_auth",
-            ConnectError::Protocol(_) => "protocol",
+            ConnectError::Dns(_) => ConnectFailure::Dns,
+            ConnectError::Io(_) => ConnectFailure::Io,
+            ConnectError::Timeout => ConnectFailure::Timeout,
+            ConnectError::TlsRefused | ConnectError::Tls(_) => ConnectFailure::Tls,
+            ConnectError::Server(_) if self.is_auth_failure() => ConnectFailure::Auth,
+            ConnectError::Server(_) => ConnectFailure::ServerError,
+            ConnectError::Refused(_) => ConnectFailure::Refused,
+            ConnectError::Scram(_) => ConnectFailure::Auth,
+            ConnectError::NoCredential => ConnectFailure::NoCredential,
+            ConnectError::UnsupportedAuth(_) => ConnectFailure::UnsupportedAuth,
+            ConnectError::Protocol(_) => ConnectFailure::Protocol,
         }
     }
 }

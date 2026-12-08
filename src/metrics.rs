@@ -17,15 +17,15 @@ pub struct Reason {
 }
 
 // One list generates the variants, `ALL` and the labels, so none can be left out of `ALL`.
-macro_rules! session_errors {
-    ($($variant:ident => $label:literal,)*) => {
-        /// Why lokaj ended a client session after login: the `reason` of `session_errors_total`.
+macro_rules! reasons {
+    ($(#[$doc:meta])* $name:ident { $($variant:ident => $label:literal,)* }) => {
+        $(#[$doc])*
         #[derive(Clone, Copy, Debug)]
-        pub enum SessionError {
+        pub enum $name {
             $($variant,)*
         }
 
-        impl SessionError {
+        impl $name {
             const ALL: &[Self] = &[$(Self::$variant,)*];
 
             fn label(self) -> Reason {
@@ -38,17 +38,61 @@ macro_rules! session_errors {
     };
 }
 
-session_errors! {
-    WaitTimeout => "wait_timeout",
-    TooManyWaiters => "too_many_waiters",
-    ConnectFailed => "connect_failed",
-    Unsupported => "unsupported",
-    Protocol => "protocol",
-    IdleInTransaction => "idle_in_transaction",
-    ClientStalled => "client_stalled",
-    ServerLost => "server_lost",
-    ServerFatal => "server_fatal",
-    ServerProtocol => "server_protocol",
+reasons! {
+    /// Why lokaj refused a client connection before login: the `reason` of `client_rejects_total`.
+    ClientReject {
+        LoginTimeout => "login_timeout",
+        TlsHandshake => "tls_handshake",
+        Protocol => "protocol",
+        Disconnected => "disconnected",
+        TlsRequired => "tls_required",
+        Draining => "draining",
+        StartupParameters => "startup_parameters",
+        OptionVariants => "option_variants",
+        TooManyClients => "too_many_clients",
+    }
+}
+
+reasons! {
+    /// Why a server connection attempt failed: the `reason` of `server_connect_errors_total`.
+    ConnectFailure {
+        Dns => "dns",
+        Io => "io",
+        Timeout => "timeout",
+        Tls => "tls",
+        Auth => "auth",
+        ServerError => "server_error",
+        Refused => "refused",
+        UnsupportedAuth => "unsupported_auth",
+        Protocol => "protocol",
+        NoCredential => "no_credential",
+    }
+}
+
+reasons! {
+    /// Why lokaj ended a client session after login: the `reason` of `session_errors_total`.
+    SessionError {
+        WaitTimeout => "wait_timeout",
+        TooManyWaiters => "too_many_waiters",
+        ConnectFailed => "connect_failed",
+        Unsupported => "unsupported",
+        Protocol => "protocol",
+        IdleInTransaction => "idle_in_transaction",
+        ClientStalled => "client_stalled",
+        ServerLost => "server_lost",
+        ServerFatal => "server_fatal",
+        ServerProtocol => "server_protocol",
+    }
+}
+
+/// A counter family with a series for every reason at 0: alerts use `increase()`, which needs a
+/// sample before the first error after a restart.
+fn reasons_at_zero<R: Copy>(all: &[R], label: fn(R) -> Reason) -> Family<Reason, Counter> {
+    let family = Family::default();
+    for &reason in all {
+        let _ = family.get_or_create(&label(reason));
+    }
+    family
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
@@ -77,15 +121,15 @@ fn wait_histogram() -> Histogram {
 
 pub struct Metrics {
     pub clients: Gauge,
-    pub client_rejects: Family<Reason, Counter>,
+    client_rejects: Family<Reason, Counter>,
     pub server_connects: Counter,
-    pub server_connect_errors: Family<Reason, Counter>,
+    server_connect_errors: Family<Reason, Counter>,
     pub server_recycles: Family<Reason, Counter>,
     pub auth_failures: Family<Reason, Counter>,
     pub credential_cache: Family<Outcome, Counter>,
     pub dns_changes: Counter,
     pub cancels: Family<Outcome, Counter>,
-    pub session_errors: Family<Reason, Counter>,
+    session_errors: Family<Reason, Counter>,
     /// Across pools: per tenant it would be a dozen series for each of ~a thousand pools.
     pub pool_wait: Family<WaitSource, Histogram, fn() -> Histogram>,
     pub pool_transactions: Family<PoolLabels, Counter>,
@@ -99,29 +143,24 @@ impl Default for Metrics {
 
 impl Metrics {
     pub fn new() -> Self {
-        let session_errors = Family::default();
-        // Alerts use increase(), which needs a sample before the first error after a restart.
-        for &reason in SessionError::ALL {
-            let _ = session_errors.get_or_create(&reason.label());
-        }
         Self {
             clients: Gauge::default(),
-            client_rejects: Family::default(),
+            client_rejects: reasons_at_zero(ClientReject::ALL, ClientReject::label),
             server_connects: Counter::default(),
-            server_connect_errors: Family::default(),
+            server_connect_errors: reasons_at_zero(ConnectFailure::ALL, ConnectFailure::label),
             server_recycles: Family::default(),
             auth_failures: Family::default(),
             credential_cache: Family::default(),
             dns_changes: Counter::default(),
             cancels: Family::default(),
-            session_errors,
+            session_errors: reasons_at_zero(SessionError::ALL, SessionError::label),
             pool_wait: Family::new_with_constructor(wait_histogram),
             pool_transactions: Family::default(),
         }
     }
 
-    pub fn client_reject(&self, reason: &'static str) {
-        self.client_rejects.get_or_create(&Reason { reason }).inc();
+    pub fn client_reject(&self, reason: ClientReject) {
+        self.client_rejects.get_or_create(&reason.label()).inc();
     }
 
     pub fn recycle(&self, reason: &'static str) {
@@ -132,9 +171,9 @@ impl Metrics {
         self.auth_failures.get_or_create(&Reason { reason }).inc();
     }
 
-    pub fn connect_error(&self, reason: &'static str) {
+    pub fn connect_error(&self, reason: ConnectFailure) {
         self.server_connect_errors
-            .get_or_create(&Reason { reason })
+            .get_or_create(&reason.label())
             .inc();
     }
 
@@ -366,32 +405,71 @@ mod tests {
         }
     }
 
-    #[test]
-    fn session_errors_list_every_reason_at_zero_before_any_error() {
-        let mut registry = Registry::with_prefix("lokaj");
-        Metrics::new().register(&mut registry);
-        let mut text = String::new();
-        prometheus_client::encoding::text::encode(&mut text, &registry).unwrap();
-        let reasons = [
-            "wait_timeout",
-            "too_many_waiters",
-            "connect_failed",
-            "unsupported",
-            "protocol",
-            "idle_in_transaction",
-            "client_stalled",
-            "server_lost",
-            "server_fatal",
-            "server_protocol",
-        ];
+    /// Asserts that `metric` has exactly one series per reason, each at 0.
+    fn assert_reasons_at_zero(text: &str, metric: &str, reasons: &[&str]) {
         for reason in reasons {
-            let sample = format!("lokaj_session_errors_total{{reason=\"{reason}\"}} 0");
+            let sample = format!("{metric}{{reason=\"{reason}\"}} 0");
             assert!(text.lines().any(|line| line == sample), "{sample} missing");
         }
         let series = text
             .lines()
-            .filter(|line| line.starts_with("lokaj_session_errors_total{"))
+            .filter(|line| line.starts_with(&format!("{metric}{{")))
             .count();
-        assert_eq!(series, reasons.len());
+        assert_eq!(series, reasons.len(), "{metric}");
+    }
+
+    #[test]
+    fn error_counters_list_every_reason_at_zero_before_any_error() {
+        let mut registry = Registry::with_prefix("lokaj");
+        Metrics::new().register(&mut registry);
+        let mut text = String::new();
+        prometheus_client::encoding::text::encode(&mut text, &registry).unwrap();
+        assert_reasons_at_zero(
+            &text,
+            "lokaj_session_errors_total",
+            &[
+                "wait_timeout",
+                "too_many_waiters",
+                "connect_failed",
+                "unsupported",
+                "protocol",
+                "idle_in_transaction",
+                "client_stalled",
+                "server_lost",
+                "server_fatal",
+                "server_protocol",
+            ],
+        );
+        assert_reasons_at_zero(
+            &text,
+            "lokaj_server_connect_errors_total",
+            &[
+                "dns",
+                "io",
+                "timeout",
+                "tls",
+                "auth",
+                "server_error",
+                "refused",
+                "unsupported_auth",
+                "protocol",
+                "no_credential",
+            ],
+        );
+        assert_reasons_at_zero(
+            &text,
+            "lokaj_client_rejects_total",
+            &[
+                "login_timeout",
+                "tls_handshake",
+                "protocol",
+                "disconnected",
+                "tls_required",
+                "draining",
+                "startup_parameters",
+                "option_variants",
+                "too_many_clients",
+            ],
+        );
     }
 }
